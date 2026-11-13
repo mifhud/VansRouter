@@ -323,16 +323,13 @@ function PeriodSelector({ period, setPeriod, fetching }) {
   );
 }
 
-
-export default function UsageStats({ period: periodProp, setPeriod: setPeriodProp, hidePeriodSelector = false } = {}) {
+export default function UsageStats({ period: periodProp, setPeriod: setPeriodProp, hidePeriodSelector = false, customRange = null, customInvalid = false } = {}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const sortBy = searchParams.get("sortBy") || "rawModel";
   const sortOrder = searchParams.get("sortOrder") || "asc";
   const [stats, setStats] = useState(null);
   const [loadState, setLoadState] = useState({ loading: true, fetching: false });
-  const loading = loadState.loading;
-  const fetching = loadState.fetching;
   const [tableView, setTableView] = useState("model");
   const [viewMode, setViewMode] = useState("costs");
   const [providers, setProviders] = useState([]);
@@ -343,6 +340,9 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
   const hasLoadedStats = useRef(false);
   const period = periodProp ?? periodLocal;
   const setPeriod = setPeriodProp ?? setPeriodLocal;
+  const skipCustomFetch = period === "custom" && (customInvalid || !customRange?.startDate || !customRange?.endDate);
+  const loading = loadState.loading && !skipCustomFetch;
+  const fetching = loadState.fetching && !skipCustomFetch;
   // Hold the reactflow topology (~229KB) until the page is idle, so the first
   // input is not competing with its parse. It sits partly in view, so this is
   // the only gate that can help it — see the note above the dynamic() imports.
@@ -387,7 +387,13 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
     return () => controller.abort();
   }, []);
   // Fetch filtered stats via REST when period changes
+  const rangeKey = period === "custom" && customRange ? `${customRange.startDate}|${customRange.endDate}` : "";
   useEffect(() => {
+    // Skip invalid custom input (e.g. start after end): keep previous data.
+    if (skipCustomFetch) {
+      return;
+    }
+
     // First load: show full spinner; subsequent: show subtle fetching indicator
     if (isInitialLoad.current) {
       isInitialLoad.current = false;
@@ -397,7 +403,10 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
     }
 
     const controller = new AbortController();
-    fetch(`/api/usage/stats?period=${period}`, { signal: controller.signal })
+    const qs = period === "custom" && customRange
+      ? `period=custom&startDate=${encodeURIComponent(customRange.startDate)}&endDate=${encodeURIComponent(customRange.endDate)}`
+      : `period=${period}`;
+    fetch(`/api/usage/stats?${qs}`, { signal: controller.signal })
       .then((r) => r.ok ? r.json() : null)
       .then((data) => {
         if (controller.signal.aborted) return;
@@ -411,7 +420,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         if (!controller.signal.aborted) setLoadState({ loading: false, fetching: false });
       });
     return () => controller.abort();
-  }, [period]);
+  }, [period, rangeKey, skipCustomFetch, customRange]);
   // SSE connection - real-time updates for activeRequests + recentRequests only
   useEffect(() => {
     const es = new EventSource("/api/usage/stream");
@@ -640,7 +649,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
           `chartSkeleton` is sized to UsageChart's full height so this swap does
           not move the table. */}
       <div ref={chartsRef}>
-        {loading || !chartsInView ? chartSkeleton : <UsageChart period={period} />}
+        {loading || !chartsInView ? chartSkeleton : <UsageChart period={period} customRange={period === "custom" ? customRange : null} />}
       </div>
 
       {/* Provider and model breakdown charts */}
