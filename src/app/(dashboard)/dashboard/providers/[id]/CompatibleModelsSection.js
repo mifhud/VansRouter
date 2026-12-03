@@ -139,16 +139,43 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
         alert("No models returned from /models.");
         return;
       }
-      let importedCount = 0;
+
+      const importedIds = [];
+      const seenIds = new Set();
       for (const model of models) {
         const modelId = model.id || model.name || model.model;
-        if (!modelId) continue;
-        if (allModels.some((entry) => entry.id === modelId)) continue;
-        await onAddCustomModel(modelId);
-        importedCount += 1;
+        if (!modelId || seenIds.has(modelId)) continue;
+        seenIds.add(modelId);
+        importedIds.push(modelId);
       }
-      if (importedCount === 0) {
-        alert("No new models were added.");
+      if (importedIds.length === 0) {
+        alert("No models returned from /models.");
+        return;
+      }
+
+      // Replace the provider's model list: drop every model already registered
+      // for this provider first — custom entries plus any alias pointing at this
+      // provider, including aliases shadowed by a custom row in the list — then
+      // import the fresh /models catalog so upstream renames/removals don't
+      // leave stale entries behind.
+      const customRows = customModels.filter(
+        (entry) =>
+          entry?.providerAlias === providerStorageAlias &&
+          (entry.kind || entry.type || "llm") === "llm" &&
+          entry.id,
+      );
+      const aliasRows = Object.entries(modelAliases).filter(
+        ([alias, fullModel]) =>
+          alias && typeof fullModel === "string" &&
+          fullModel.startsWith(`${providerStorageAlias}/`),
+      );
+      await Promise.all([
+        ...customRows.map((entry) => onDeleteCustomModel(entry.id)),
+        ...aliasRows.map(([alias]) => onDeleteAlias(alias)),
+      ]);
+
+      for (const modelId of importedIds) {
+        await onAddCustomModel(modelId);
       }
     } catch (error) {
       console.log("Error importing models:", error);
